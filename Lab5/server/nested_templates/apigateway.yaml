@@ -143,12 +143,29 @@ Resources:
                 StringNotEquals:
                   aws:PrincipalArn:
                     - !Ref TenantManagementLambdaExecutionRoleArn
+            # The resource here is an execute-api ARN matched against the REQUESTED PATH,
+            # not an OpenAPI route key, so the path-parameter name is not expanded. Written
+            # as "{tenantid}" this statement is compared literally against real paths like
+            # /PUT/provisioning/tenant-abc, never matches, and denies nothing -- leaving
+            # PUT /provisioning/{tenantid} reachable by any signed AWS principal, from any
+            # account, because the blanket Allow above grants execute-api:/*/*/*. That route
+            # deletes a tenant's CloudFormation stack, and all non-Platinum tenants share
+            # one stack, so a single request could destroy every pooled tenant's data.
+            #
+            # Only "*" and "?" are wildcards in these ARNs. "*" spans "/", so
+            # "/PUT/provisioning/*" covers every tenant id. The sibling statements above are
+            # unaffected because they name concrete paths (/PUT/users/enable and the like),
+            # which is why they worked and this one did not.
+            #
+            # The StringNotEquals condition still exempts the tenant-management role, which
+            # is the only intended caller: it invokes PUT /provisioning/<tenantId> from
+            # __invoke_deprovision_tenant in TenantManagementService/tenant-management.py.
             - Effect: Deny
               Principal: "*"
               Action: "execute-api:Invoke"
               Resource: 
                 - !Join [ "", [
-                     "execute-api:/", !Ref StageName, "/PUT/provisioning/{tenantid}"
+                     "execute-api:/", !Ref StageName, "/PUT/provisioning/*"
                    ]
                  ]                
               Condition:
